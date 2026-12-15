@@ -23,6 +23,7 @@ import { useRef, useState } from "react";
 import type Anthropic from "@anthropic-ai/sdk";
 
 import type { AssistantEvent, HighlightPayload } from "@/lib/assistant/events";
+import { failureMessage } from "@/lib/assistant/failure-message";
 import type { MapContext, SelectedPoint } from "@/lib/assistant/map-context";
 import { createFrameSplitter, decodeSseEvent } from "@/lib/assistant/stream";
 
@@ -85,8 +86,8 @@ export default function ChatPanel({ onTurnDone, selectedPoint }: ChatPanelProps)
       });
 
       if (!response.ok || !response.body) {
-        const body = (await response.json().catch(() => null)) as { error?: string } | null;
-        throw new Error(body?.error ?? `Request failed with status ${response.status}`);
+        const body: unknown = await response.json().catch(() => null);
+        throw new Error(failureMessage(response.status, body));
       }
 
       const reader = response.body.getReader();
@@ -179,7 +180,7 @@ export default function ChatPanel({ onTurnDone, selectedPoint }: ChatPanelProps)
           </div>
         )}
 
-        {error && <p className="text-sm text-red-600 dark:text-red-400">Error: {error}</p>}
+        {error && <p className="text-sm text-red-600 dark:text-red-400">{error}</p>}
       </div>
 
       <form onSubmit={handleSubmit} className="flex gap-2">

@@ -20,9 +20,15 @@ export interface ModelTurn {
   finalMessage(): Promise<Anthropic.Message>;
 }
 
+/** Per-call options that are not part of the request the model sees. */
+export interface CreateTurnOptions {
+  /** Cancels the call in progress. See design.md (add-public-demo), decision 5. */
+  signal?: AbortSignal;
+}
+
 /** What the assistant loop needs from a model client. Nothing more. */
 export interface AssistantModelClient {
-  createTurn(params: Anthropic.MessageStreamParams): ModelTurn;
+  createTurn(params: Anthropic.MessageStreamParams, options?: CreateTurnOptions): ModelTurn;
 }
 
 /** Constructs the real client, reading the API key from the environment. */
@@ -33,8 +39,8 @@ export function createAnthropicClient(): Anthropic {
 /** Wraps a real {@link Anthropic} client as an {@link AssistantModelClient}. */
 export function createModelClient(client: Anthropic): AssistantModelClient {
   return {
-    createTurn(params) {
-      const stream = client.messages.stream(params);
+    createTurn(params, options) {
+      const stream = client.messages.stream(params, { signal: options?.signal });
       return {
         onText(callback) {
           stream.on("text", callback);

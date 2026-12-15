@@ -20,6 +20,7 @@
 
 import type Anthropic from "@anthropic-ai/sdk";
 
+import type { ErrorCode } from "@/lib/assistant/upstream-error";
 import type { BudgetStatus } from "@/lib/optical/budget";
 import type { ImpactStatus } from "@/lib/optical/status";
 
@@ -78,4 +79,5 @@ export type AssistantEvent =
   | { type: "tool_start"; tool_use_id: string; name: string; input: unknown }
   | { type: "tool_end"; tool_use_id: string; name: string; is_error: boolean }
   | { type: "done"; payload: HighlightPayload; messages: Anthropic.MessageParam[] }
-  | { type: "error"; message: string };
+  /** `code` names the failure when the route classified it — see upstream-error.ts. */
+  | { type: "error"; message: string; code?: ErrorCode };

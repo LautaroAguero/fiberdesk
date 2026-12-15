@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 
 import { createFrameSplitter, createSseStream, decodeSseEvent, encodeSseEvent } from "@/lib/assistant/stream";
 import type { AssistantEvent } from "@/lib/assistant/events";
@@ -110,5 +110,95 @@ describe("2.4 createFrameSplitter", () => {
 
     expect(splitter.push(complete + partial)).toEqual([complete.trimEnd()]);
     expect(splitter.push("")).toEqual([]);
+  });
+});
+
+describe("createSseStream cancellation (add-public-demo)", () => {
+  /** A run that waits for its signal, then tries to keep talking and fails — as the loop would. */
+  function waitingRun() {
+    let finished!: () => void;
+    const settled = new Promise<void>((resolve) => (finished = resolve));
+    const seen: { signal?: AbortSignal } = {};
+    const run = async (emit: (event: AssistantEvent) => void, signal: AbortSignal) => {
+      seen.signal = signal;
+      try {
+        emit({ type: "text", text: "partial" });
+        if (!signal.aborted) {
+          await new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve()));
+        }
+        emit({ type: "text", text: "nobody reads this" });
+        signal.throwIfAborted();
+      } finally {
+        finished();
+      }
+    };
+    return { run, seen, settled };
+  }
+
+  /** Runs `body` and fails if it left an unhandled rejection behind. */
+  async function withoutUnhandledRejections(body: () => Promise<void>) {
+    const onUnhandled = vi.fn();
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      await body();
+      // Unhandled rejections are reported after the microtask queue drains.
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(onUnhandled).not.toHaveBeenCalled();
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+    }
+  }
+
+  test("cancelling the reader aborts the run's signal, and nothing throws afterwards", () =>
+    withoutUnhandledRejections(async () => {
+      const { run, seen, settled } = waitingRun();
+      const reader = createSseStream(run).getReader();
+      await reader.read();
+      expect(seen.signal?.aborted).toBe(false);
+
+      await reader.cancel();
+
+      expect(seen.signal?.aborted).toBe(true);
+      await settled;
+    }));
+
+  test("the request's signal firing aborts it too, and the stream ends without an error event", () =>
+    withoutUnhandledRejections(async () => {
+      const { run, seen } = waitingRun();
+      const request = new AbortController();
+      const reading = readAllEvents(createSseStream(run, request.signal));
+
+      request.abort();
+
+      expect(await reading).toEqual([{ type: "text", text: "partial" }]);
+      expect(seen.signal?.aborted).toBe(true);
+    }));
+
+  test("both firing, in either order, is harmless", () =>
+    withoutUnhandledRejections(async () => {
+      for (const order of ["request first", "reader first"]) {
+        const { run, settled } = waitingRun();
+        const request = new AbortController();
+        const reader = createSseStream(run, request.signal).getReader();
+        if (order === "request first") request.abort();
+        await reader.cancel();
+        request.abort();
+        await settled;
+      }
+    }));
+
+  test("a request that was already aborted starts the run with an aborted signal and emits nothing", async () => {
+    const { run, seen } = waitingRun();
+
+    expect(await readAllEvents(createSseStream(run, AbortSignal.abort()))).toEqual([]);
+    expect(seen.signal?.aborted).toBe(true);
+  });
+
+  test("a run that is not cancelled produces the same bytes as its events encode to", async () => {
+    const stream = createSseStream(async (emit) => {
+      for (const event of SAMPLE_EVENTS) emit(event);
+    }, new AbortController().signal);
+
+    expect(await new Response(stream).text()).toBe(SAMPLE_EVENTS.map(encodeSseEvent).join(""));
   });
 });

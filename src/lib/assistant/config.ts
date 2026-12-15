@@ -32,3 +32,11 @@ export const THINKING = { type: "adaptive", display: "summarized" } as const;
  * decision 2; `false` turns it off without reverting anything else.
  */
 export const PROMPT_CACHING = true;
+
+/**
+ * Largest chat request body the route accepts, in bytes. A public demo cannot
+ * let one request carry an unbounded history to the model; the largest tool
+ * result measured is 4.5 KB, so a real conversation fits many times over.
+ * See design.md (add-public-demo), decision 4.
+ */
+export const MAX_REQUEST_BYTES = 65_536;
