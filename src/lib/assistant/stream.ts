@@ -51,25 +51,46 @@ export function createFrameSplitter() {
  * once it has emitted it. If `run` throws — an upstream failure after
  * streaming has begun — an `"error"` event is emitted before the stream
  * closes, rather than truncating it silently.
+ *
+ * `run` also receives a signal that fires when the client leaves. Two things
+ * can report that — the response body being cancelled and the request's own
+ * signal — and which one does depends on the platform, so both are joined
+ * here. After it fires, `emit` does nothing: nobody is there to read. See
+ * design.md (add-public-demo), decision 5.
  */
 export function createSseStream(
-  run: (emit: (event: AssistantEvent) => void) => Promise<void>,
+  run: (emit: (event: AssistantEvent) => void, signal: AbortSignal) => Promise<void>,
+  requestSignal?: AbortSignal,
 ): ReadableStream<Uint8Array> {
   const encoder = new TextEncoder();
+  const abortController = new AbortController();
+  const { signal } = abortController;
+  // A cancelled stream is already closed: closing it again would throw.
+  let cancelled = false;
+
+  const onRequestAbort = () => abortController.abort(requestSignal?.reason);
+  if (requestSignal?.aborted) onRequestAbort();
+  else requestSignal?.addEventListener("abort", onRequestAbort, { once: true });
 
   return new ReadableStream<Uint8Array>({
     async start(controller) {
       const emit = (event: AssistantEvent) => {
+        if (signal.aborted) return;
         controller.enqueue(encoder.encode(encodeSseEvent(event)));
       };
 
       try {
-        await run(emit);
+        await run(emit, signal);
       } catch (error) {
         emit({ type: "error", message: error instanceof Error ? error.message : String(error) });
       } finally {
-        controller.close();
+        requestSignal?.removeEventListener("abort", onRequestAbort);
+        if (!cancelled) controller.close();
       }
+    },
+    cancel(reason) {
+      cancelled = true;
+      abortController.abort(reason);
     },
   });
 }

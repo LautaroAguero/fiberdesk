@@ -72,6 +72,12 @@ export interface RunAssistantLoopParams {
    * (add-feasibility), decision 5.
    */
   mapContext?: MapContext;
+  /**
+   * Fires when the client has left. It cancels the model call in progress, and
+   * no further one starts: the loop rejects with the signal's reason. See
+   * design.md (add-public-demo), decision 5.
+   */
+  signal?: AbortSignal;
 }
 
 export interface RunAssistantLoopResult {
@@ -117,6 +123,7 @@ export async function runAssistantLoop(
     effort,
     promptCaching,
     mapContext = {},
+    signal,
   } = params;
   const maxIterations = params.maxIterations ?? DEFAULT_MAX_ITERATIONS;
 
@@ -124,16 +131,21 @@ export async function runAssistantLoop(
   const toolCalls: ToolCallRecord[] = [];
 
   for (let iteration = 0; iteration < maxIterations; iteration++) {
-    const turn = client.createTurn({
-      model,
-      max_tokens: maxTokens,
-      ...cacheableSystem(system, promptCaching),
-      tools,
-      messages,
-      thinking: THINKING,
-      ...(effort ? { output_config: { effort } } : {}),
-      ...(promptCaching ? { cache_control: CACHE_MARKER } : {}),
-    });
+    signal?.throwIfAborted();
+
+    const turn = client.createTurn(
+      {
+        model,
+        max_tokens: maxTokens,
+        ...cacheableSystem(system, promptCaching),
+        tools,
+        messages,
+        thinking: THINKING,
+        ...(effort ? { output_config: { effort } } : {}),
+        ...(promptCaching ? { cache_control: CACHE_MARKER } : {}),
+      },
+      { signal },
+    );
 
     turn.onText((delta) => onEvent({ type: "text", text: delta }));
 

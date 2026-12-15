@@ -3,7 +3,7 @@ import { describe, expect, test } from "vitest";
 import { runAssistantLoop } from "@/lib/assistant/loop";
 import { createFakeModelClient, makeFixtureMessage, textBlock, toolUseBlock } from "@/lib/assistant/test-fixtures";
 import { buildToolDefinitions, DETAIL_TOOL_NAME, SUMMARIZE_TOOL_NAME } from "@/lib/assistant/tool-definitions";
-import { summarizeTurn, withUsageMetering, type ModelCallRecord } from "@/lib/assistant/usage";
+import { summarizeTurn, turnLogLine, withUsageMetering, type ModelCallRecord } from "@/lib/assistant/usage";
 import { buildSearchIndex } from "@/lib/corpus/search";
 import { loadNetwork } from "@/lib/network/load";
 
@@ -143,5 +143,77 @@ describe("withUsageMetering", () => {
     const summary = summarizeTurn(calls, result.toolCalls);
     expect(summary.cost_usd).toBeNull();
     expect(summary.unpriced_models).toEqual(["claude-unpriced-test"]);
+  });
+});
+
+describe("turnLogLine (add-public-demo)", () => {
+  test("a completed turn is logged with aborted: false and its full summary", async () => {
+    const calls: ModelCallRecord[] = [];
+    const result = await runTurn(surveyThenDetailThenAnswer(), calls);
+
+    const line = turnLogLine({
+      requestedModel: "claude-opus-5",
+      calls,
+      toolCalls: result.toolCalls,
+      aborted: false,
+    });
+
+    expect(line).not.toContain("\n");
+    expect(JSON.parse(line)).toEqual({
+      event: "assistant_turn",
+      requested_model: "claude-opus-5",
+      aborted: false,
+      ...summarizeTurn(calls, result.toolCalls),
+    });
+    // Neither the question nor the answer.
+    expect(line).not.toContain("which fail?");
+    expect(line).not.toContain("NAP-09 fails");
+  });
+
+  test("a turn aborted during its second call is logged with the first call's cost", async () => {
+    const calls: ModelCallRecord[] = [];
+    const controller = new AbortController();
+    const { client } = createFakeModelClient(surveyThenDetailThenAnswer());
+    let started = 0;
+
+    const metered = withUsageMetering(
+      {
+        createTurn(params, options) {
+          started += 1;
+          if (started === 1) return client.createTurn(params, options);
+          return {
+            onText: () => {},
+            async finalMessage() {
+              controller.abort();
+              throw options?.signal?.reason;
+            },
+          };
+        },
+      },
+      (record) => calls.push(record),
+      steppingClock(100),
+    );
+
+    await expect(
+      runAssistantLoop({
+        client: metered,
+        model: "claude-opus-5",
+        maxTokens: 4096,
+        tools,
+        network,
+        searchIndex,
+        messages: [{ role: "user", content: "which fail?" }],
+        onEvent: () => {},
+        signal: controller.signal,
+      }),
+    ).rejects.toMatchObject({ name: "AbortError" });
+
+    const line = turnLogLine({ requestedModel: "claude-opus-5", calls, toolCalls: [], aborted: true });
+    const logged = JSON.parse(line);
+    expect(logged.aborted).toBe(true);
+    expect(logged.iterations).toBe(1);
+    expect(logged.input_tokens).toBe(2000);
+    expect(logged.cost_usd).toBeCloseTo(0.0125, 12);
+    expect(line).not.toContain("which fail?");
   });
 });

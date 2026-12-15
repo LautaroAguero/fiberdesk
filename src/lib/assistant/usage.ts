@@ -61,9 +61,9 @@ export function withUsageMetering(
   clock: () => number = () => performance.now(),
 ): AssistantModelClient {
   return {
-    createTurn(params) {
+    createTurn(params, options) {
       const startedAt = clock();
-      const turn = client.createTurn(params);
+      const turn = client.createTurn(params, options);
       return {
         onText(callback) {
           turn.onText(callback);
@@ -114,4 +114,26 @@ export function summarizeTurn(calls: ModelCallRecord[], toolCalls: ToolCallRecor
       is_error: call.isError,
     })),
   };
+}
+
+/**
+ * The one structured log line a turn writes. It carries no conversation text.
+ *
+ * The provider reports a call's usage only when the call completes, so an
+ * aborted turn's figures cover its completed calls: a lower bound on what it
+ * cost. See design.md (add-public-demo), decision 6.
+ */
+export function turnLogLine(turn: {
+  requestedModel: string;
+  calls: ModelCallRecord[];
+  toolCalls: ToolCallRecord[];
+  /** The client left before the turn ended. */
+  aborted: boolean;
+}): string {
+  return JSON.stringify({
+    event: "assistant_turn",
+    requested_model: turn.requestedModel,
+    aborted: turn.aborted,
+    ...summarizeTurn(turn.calls, turn.toolCalls),
+  });
 }

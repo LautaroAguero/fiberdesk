@@ -322,3 +322,90 @@ describe("3.1 the map context is passed to tool calls (add-feasibility)", () => 
     expect(JSON.stringify(requests)).not.toContain("-27.4659");
   });
 });
+
+describe("a turn stops when its client leaves (add-public-demo)", () => {
+  const surveyTurn = () => ({
+    message: makeFixtureMessage({
+      content: [toolUseBlock("toolu_1", SUMMARIZE_TOOL_NAME, {})],
+      stop_reason: "tool_use" as const,
+    }),
+  });
+  const answerTurn = () => ({
+    message: makeFixtureMessage({ content: [textBlock("done")], stop_reason: "end_turn" as const }),
+  });
+
+  test("the loop hands its signal to every model call", async () => {
+    const { client } = createFakeModelClient([surveyTurn(), answerTurn()]);
+    const signals: Array<AbortSignal | undefined> = [];
+    const { signal } = new AbortController();
+
+    await runAssistantLoop({
+      ...baseParams(
+        {
+          createTurn(params, options) {
+            signals.push(options?.signal);
+            return client.createTurn(params, options);
+          },
+        },
+        "which fail?",
+      ),
+      signal,
+    });
+
+    expect(signals).toEqual([signal, signal]);
+  });
+
+  test("aborted during the first call: the loop rejects and makes no second call", async () => {
+    const controller = new AbortController();
+    let calls = 0;
+
+    const running = runAssistantLoop({
+      ...baseParams(
+        {
+          createTurn(_params, options) {
+            calls += 1;
+            return {
+              onText: () => {},
+              // Like the SDK: pending until the signal fires, then rejected.
+              finalMessage: () =>
+                new Promise((_resolve, reject) => {
+                  options?.signal?.addEventListener("abort", () => reject(new Error("Request was aborted.")));
+                }),
+            };
+          },
+        },
+        "which fail?",
+      ),
+      signal: controller.signal,
+    });
+    controller.abort();
+
+    await expect(running).rejects.toThrow("Request was aborted.");
+    expect(calls).toBe(1);
+  });
+
+  test("aborted while a tool runs: the next model call is not made", async () => {
+    const controller = new AbortController();
+    const { client, requests } = createFakeModelClient([surveyTurn(), answerTurn()]);
+
+    const running = runAssistantLoop({
+      ...baseParams(client, "which fail?"),
+      signal: controller.signal,
+      onEvent: (event) => {
+        if (event.type === "tool_start") controller.abort();
+      },
+    });
+
+    await expect(running).rejects.toMatchObject({ name: "AbortError" });
+    expect(requests).toHaveLength(1);
+  });
+
+  test("already aborted: no model call is made at all", async () => {
+    const { client, requests } = createFakeModelClient([answerTurn()]);
+
+    await expect(
+      runAssistantLoop({ ...baseParams(client, "hi"), signal: AbortSignal.abort() }),
+    ).rejects.toMatchObject({ name: "AbortError" });
+    expect(requests).toHaveLength(0);
+  });
+});
