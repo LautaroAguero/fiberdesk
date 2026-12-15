@@ -61,7 +61,7 @@ the published app, and spends under $1.
 
 ## 3. Publish (`public-demo`)
 
-- [ ] 3.1 Add `vercel.json` (design.md, decision 5) and `docs/deploy.md`: the setup steps in the
+- [x] 3.1 Add `vercel.json` (design.md, decision 5) and `docs/deploy.md`: the setup steps in the
       Migration Plan's order, the exact firewall rule, which environment gets the key, a check for
       each setting, and how to pause, roll back and remove the demo. Verify that the runbook names
       every value in design.md, decisions 2 and 3, and contains no credential. Merge groups 1 to 3.1
